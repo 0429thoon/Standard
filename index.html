@@ -120,7 +120,7 @@ a.btn{display:inline-block;text-decoration:none}
 .it .tx{flex:1;word-break:break-word}
 .it.done .tx{text-decoration:line-through;color:var(--mute)}
 .it.o{border-left:3px solid var(--acc);padding-left:8px}
-.it .tag{font-size:11px;color:var(--acc);margin-left:6px}
+.it .tag{font-size:11px;color:var(--mute);margin-left:8px}
 .it .rm{flex:none;width:24px;height:24px;border-radius:6px;color:var(--mute)}
 .cele{padding:14px 4px;text-align:center;font-weight:700;color:var(--acc)}
 .chips{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
@@ -516,7 +516,7 @@ function setData(box){
 function renderSettings(){
   const f = document.createDocumentFragment();
   [['앱 설정', '색상, 글씨체, 시작 애니메이션', setApp], ['바로가기 설정', '검색 사이트', setSearch], ['모의고사 설정', '덮어쓰기, 사이트, 검색어, 과목', setMock],
-   ['시험 타이머 설정', '알림, 화면, 시간 목록', renderExCard], ['홈 설정', '내 명언', setHome], ['데이터', '내보내기, 가져오기', setData]]
+   ['시험 타이머 설정', '알림, 화면, 시간 목록', renderExCard], ['일정 설정', '미완료 일정 이월', setPlan], ['홈 설정', '내 명언', setHome], ['데이터', '내보내기, 가져오기', setData]]
     .forEach(([t, d, fn]) => f.append(srow(t, d, () => openSub(t, fn))));
   $('#setList').replaceChildren(f);
 }
@@ -782,7 +782,7 @@ const isDone = (k, id) => (done[k] || []).includes(id);
 function itemsOf(d){
   const k = ymd(d), dw = (d.getDay() + 6) % 7;
   return fixed.filter(f => f.days.includes(dw)).map(f => ({id: f.id, t: f.t, k: 'f'}))
-    .concat(once.filter(o => o.d === k).map(o => ({id: o.id, t: o.t, k: 'o'})));
+    .concat(once.filter(o => o.d === k).map(o => ({id: o.id, t: o.t, k: 'o', from: o.from})));
 }
 function toggle(k, id){
   const a = done[k] || (done[k] = []), i = a.indexOf(id);
@@ -826,6 +826,7 @@ function dayList(d, src){
     const dn = isDone(k, i.id), r = mk('div', 'it' + (i.k === 'o' ? ' o' : '') + (dn ? ' done' : ''));
     const c = mk('button', 'ck', dn ? '✓' : ''); c.setAttribute('aria-label', '완료 체크'); c.onclick = () => toggle(k, i.id);
     const tx = mk('span', 'tx', i.t);
+    if(i.from){ const q = i.from.split('-'); tx.append(mk('span', 'tag', +q[1] + '.' + +q[2] + ' 이월')); }
     r.append(c, tx);
     if(i.k === 'o'){
       const x = mk('button', 'rm', '×'); x.setAttribute('aria-label', '삭제');
@@ -912,8 +913,38 @@ function mergePlan(d){
   savePl(); refreshPlan();
 }
 
+/* ---------- 미완료 일정 이월 ---------- */
+const pcfg = () => Object.assign({carryFixed: false}, store.get('pcfg', {}));
+function rollOver(){
+  const now = new Date(), today = ymd(now), todayDw = (now.getDay() + 6) % 7; let ch = false;
+  once.forEach(o => {
+    if(o.d < today && !(done[o.d] || []).includes(o.id)){ o.from = o.from || o.d; o.d = today; ch = true; }
+  });
+  const last = store.get('lastRoll', null);
+  if(pcfg().carryFixed && last && last < today){
+    const d = new Date(last + 'T00:00:00');
+    for(let n = 0; ymd(d) < today && n < 7; d.setDate(d.getDate() + 1), n++){
+      const k = ymd(d), dw = (d.getDay() + 6) % 7;
+      fixed.filter(f => f.days.includes(dw) && !f.days.includes(todayDw) && !(done[k] || []).includes(f.id)).forEach(f => {
+        if(!once.some(o => o.d === today && o.t === f.t)){ once.push({id: uid(), t: f.t, d: today, from: k}); ch = true; }
+      });
+    }
+  }
+  store.set('lastRoll', today);
+  if(ch) savePl();
+  return ch;
+}
+let rollDay = ymd(new Date());
+function checkDay(){ const t = ymd(new Date()); if(t !== rollDay){ rollDay = t; rollOver(); refreshPlan(); renderHome(); } }
+document.addEventListener('visibilitychange', () => { if(!document.hidden) checkDay(); });
+setInterval(checkDay, 60000);
+function setPlan(box){
+  box.append(card(togRow(' 정기 일정도 이월', pcfg().carryFixed, v => store.set('pcfg', Object.assign(pcfg(), {carryFixed: v}))),
+    mk('p', 'hint', '끝내지 못한 정기 일정을 다음 날 오늘 일정으로 옮겨요. 오늘 같은 요일에 이미 나오는 항목은 옮기지 않아요. 돌발 일정은 이 설정과 관계없이 항상 이월돼요.')));
+}
+
 /* ---------- 시작 ---------- */
-applyApp(); history.replaceState({n: 'home'}, ''); go('home', true);
+applyApp(); rollOver(); history.replaceState({n: 'home'}, ''); go('home', true);
 (() => {
   const sp = $('#splash'); if(!appCfg().splash){ sp.remove(); return; }
   const end = () => { sp.style.opacity = 0; setTimeout(() => sp.remove(), 450); };
